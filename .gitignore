@@ -1,0 +1,9 @@
+/.offline-runtime/
+*.osm.pbf
+/.docx_qa*/
+/*.docx
+~$*.docx
+/edit_report.py
+__pycache__/
+*.py[cod]
+/.venv/

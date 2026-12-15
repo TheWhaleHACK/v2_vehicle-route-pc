@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101a27">
+  <title>Планировщик грузовой поездки</title>
+  <link rel="stylesheet" href="planner.css">
+  <script src="data.js" defer></script>
+  <script src="data/planner-data.js" defer></script>
+  <script src="vehicle-model.js" defer></script>
+  <script src="planner-model.js" defer></script>
+  <script src="planner-network.js" defer></script>
+  <script src="planner.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a class="brand" href="planner.html"><span class="brand-mark" aria-hidden="true">⌁</span> Маршрут / ТС</a>
+      <a class="back-link" href="index.html">← Симулятор первой работы</a>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="intro" aria-labelledby="page-title">
+      <div>
+        <p class="eyebrow">Планировщик грузовой поездки</p>
+        <h1 id="page-title"><span id="heading-from">Торжок</span> <span class="direction-arrow" aria-hidden="true">→</span> <span id="heading-to">Бологое</span></h1>
+        <p>Сравните маршруты по топливу, затратам и сроку доставки. Проверьте, как дорожные события меняют выбор.</p>
+      </div>
+      <dl class="context">
+        <div><dt>Полная масса ТС</dt><dd id="vehicle-mass">—</dd></div>
+        <div><dt>Часовой пояс</dt><dd>МСК</dd></div>
+      </dl>
+    </section>
+
+    <p class="error start-error" id="start-error" hidden role="alert"></p>
+    <section class="panel directions" aria-labelledby="directions-heading">
+      <h2 id="directions-heading">Направление</h2>
+      <div class="fields city-controls">
+        <label>Откуда <select name="origin" form="trip-form"></select></label>
+        <button type="button" class="secondary" id="swap-cities" aria-label="Поменять города местами" title="Поменять города местами">⇄</button>
+        <label>Куда <select name="destination" form="trip-form"></select></label>
+      </div>
+      <p class="field-note" id="direction-help" role="status"></p>
+      <details class="offline-help">
+        <summary>Построить маршруты из файлов OpenStreetMap</summary>
+        <p class="field-note">Откройте рядом с проектом <code>Запустить_офлайн_маршруты.bat</code>. Загрузите один или несколько файлов <code>.osm.pbf</code>, выберите пункты и запустите поиск. Результат откроется здесь.</p>
+      </details>
+      <p class="field-note" id="offline-note" hidden>Сравнение маршрутов OSM использует ровный профиль, модельный трафик и время МСК. Стоимость рассчитывается по дизелю. Платные участки отмечены отдельно.</p>
+      <details id="manual-editor">
+        <summary>Добавить своё направление или маршрут</summary>
+        <p class="field-note" id="manual-help">Укажите расстояние по дороге. Для обоих направлений модель использует один тип дороги и ровный профиль.</p>
+        <form id="manual-form" aria-describedby="manual-help">
+          <div class="fields manual-fields">
+            <label>Откуда <input type="text" name="from" list="known-cities" maxlength="60" required></label>
+            <label>Куда <input type="text" name="to" list="known-cities" maxlength="60" required></label>
+            <label>Название варианта <input type="text" name="name" maxlength="60" placeholder="Например, через Ржев" required></label>
+            <label>Расстояние, км <input type="number" name="distance" min="0.01" max="50000" step="0.01" required></label>
+            <label>Тип дороги <select name="road"></select></label>
+            <label>Плата за проезд, ₽ <input type="number" name="toll" min="0" max="1000000" step="0.01" value="0" required></label>
+          </div>
+          <datalist id="known-cities"></datalist>
+          <button type="submit" class="secondary">Сохранить маршрут</button>
+          <p id="manual-error" class="error" role="alert" hidden></p>
+        </form>
+      </details>
+      <p class="field-note" id="manual-status" role="status" hidden></p>
+    </section>
+
+    <div class="workspace">
+      <section class="panel settings" aria-labelledby="settings-heading">
+        <div class="panel-title"><h2 id="settings-heading">Условия поездки</h2></div>
+        <form id="trip-form">
+          <fieldset>
+            <legend>Критерий выбора</legend>
+            <div class="criteria">
+              <label><input type="radio" name="criterion" value="fuel" checked><span>Топливо</span></label>
+              <label><input type="radio" name="criterion" value="cost"><span>Деньги</span></label>
+              <label><input type="radio" name="criterion" value="arrival"><span>Прибытие</span></label>
+            </div>
+          </fieldset>
+          <div class="fields">
+            <label>Выезд с <input type="time" name="start" value="06:00" required></label>
+            <label>Выезд до <input type="time" name="end" value="10:00" required></label>
+            <label>Прибыть до <input type="time" name="deadline" aria-describedby="deadline-help"></label>
+            <label>Дизель, ₽/л <input type="number" name="fuelPrice" min="0" max="10000" step="0.01" value="75" required></label>
+          </div>
+          <p id="deadline-help" class="field-note">Пустой срок означает свободное прибытие. Указанный срок действует в день выезда.</p>
+          <details class="toll-settings" id="toll-settings">
+            <summary>Плата за проезд</summary>
+            <div class="fields">
+              <label>Смешанный, ₽ <input type="number" name="mixedToll" min="0" max="1000000" value="220" required></label>
+              <label>М‑11, ₽ <input type="number" name="m11Toll" min="0" max="1000000" value="990" required></label>
+            </div>
+            <p class="field-note">М‑10 бесплатна. Исходные ставки взяты для III категории в понедельник–четверг.</p>
+          </details>
+        </form>
+      </section>
+
+      <section class="panel event-panel" aria-labelledby="event-settings-heading">
+        <div class="panel-title">
+          <div>
+            <h2 id="event-settings-heading">Дорожные события</h2>
+            <p class="muted" id="event-help">Случайный набор содержит от 1 до 3 событий. Допускаются повторы.</p>
+          </div>
+          <div class="event-actions">
+            <button type="button" class="secondary" id="add-event">Добавить событие</button>
+            <button type="button" class="secondary" id="random-events" aria-describedby="event-help" title="Заменить список случайными событиями и пересчитать">Случайный набор</button>
+            <button type="submit" class="primary" form="trip-form">Сравнить маршруты</button>
+          </div>
+        </div>
+        <ol id="event-list" class="event-list"></ol>
+        <template id="event-template">
+          <li class="event-row">
+            <div>
+              <label>Событие <select class="event-type"></select></label>
+              <p class="field-note event-place"></p>
+            </div>
+            <label>Исход <select class="event-outcome"></select></label>
+            <button type="button" class="secondary remove-event">Удалить</button>
+          </li>
+        </template>
+        <p id="event-status" class="field-note" role="status" hidden></p>
+        <p id="form-error" class="error" role="alert" hidden></p>
+      </section>
+
+      <section class="result" id="result" aria-labelledby="result-title" aria-live="polite">
+        <div><p class="eyebrow" id="result-label">Расчёт поездки</p><h2 id="result-title">Подготовка профилей…</h2><p id="result-description"></p></div>
+        <dl class="result-values" id="result-values"></dl>
+      </section>
+
+      <section class="panel map-panel" aria-labelledby="map-heading">
+        <div class="panel-title"><h2 id="map-heading">Схема маршрутов</h2><span class="muted" id="map-sources"><a href="https://www.openstreetmap.org/copyright">© OpenStreetMap</a><span id="srtm-source"> · <a href="https://www.opentopodata.org/datasets/srtm/">SRTM</a></span></span></div>
+        <svg id="route-map" viewBox="0 0 650 360" role="img" aria-label="Схема маршрутов Торжок — Бологое"></svg>
+        <div class="route-switcher" id="route-switcher" role="group" aria-label="Выделить маршрут на схеме"></div>
+        <p id="route-caption" class="route-caption" aria-live="polite"></p>
+      </section>
+    </div>
+
+    <section class="panel analysis" id="comparison-panel" aria-labelledby="comparison-heading">
+      <div class="panel-title">
+        <div><h2 id="comparison-heading">Сравнение вариантов</h2><p id="comparison-summary" class="muted"></p></div>
+        <button type="button" class="secondary" id="export" disabled>Скачать расчёты CSV</button>
+      </div>
+      <div class="table-scroll" role="region" aria-label="Таблица сравнения маршрутов" tabindex="0">
+        <table>
+          <thead><tr><th scope="col">Маршрут</th><th scope="col">км</th><th scope="col">Выезд</th><th scope="col">Прибытие</th><th scope="col">В пути</th><th scope="col">Топливо, л</th><th scope="col">Проезд, ₽</th><th scope="col">Всего, ₽</th></tr></thead>
+          <tbody id="comparison-rows"></tbody>
+        </table>
+      </div>
+      <section id="event-analysis" class="event-analysis" aria-labelledby="event-heading" hidden>
+        <h3 id="event-heading">Что изменили события</h3>
+        <ol id="event-summary" class="muted event-summary"></ol>
+        <p id="event-baseline" class="muted"></p>
+        <div id="event-cards" class="event-cards"></div>
+      </section>
+    </section>
+
+    <section class="panel analysis" id="plot-panel" aria-labelledby="plot-heading">
+      <div class="panel-title">
+        <div><h2 id="plot-heading">Влияние времени выезда</h2><p class="muted">Каждая точка соответствует одному варианту выезда.</p></div>
+        <label class="plot-control">Показатель <select id="plot-metric"><option value="litres">Топливо, л</option><option value="seconds">Время в пути, мин</option><option value="cost">Затраты, ₽</option></select></label>
+      </div>
+      <svg id="trip-plot" viewBox="0 0 800 240" role="img" aria-label="График показателей от времени выезда"></svg>
+      <label class="plot-slider">Время выезда <input id="plot-time" type="range" min="0" max="0" value="0"> <output id="plot-time-label" for="plot-time"></output></label>
+      <p id="plot-detail" class="field-note" aria-live="polite"></p>
+    </section>
+
+    <details class="panel analysis methodology" id="methodology">
+      <summary><h2>Методика, эксперименты и источники</h2></summary>
+      <div class="method-grid">
+        <div>
+          <h3>Исходные данные</h3>
+          <p>Геометрия исходного направления Торжок — Бологое получена из графа OSM через OSRM. Из неё вырезаются участки до Вышнего Волочка и Куженкина. При обратном выезде порядок точек и знак уклонов меняются, а учебные ставки сохраняются. Ручной вариант моделируется как ровная дорога заданной длины и типа в обе стороны.</p>
+          <p>Шаг профиля 250 м, длина приведена к расстоянию OSRM. Высота взята из SRTM90m и сглажена по пяти точкам с весами 1:2:3:2:1. Основной ход М‑11 определён по номеру и названию дороги. Остальные отрезки с модельной скоростью OSRM до 57 км/ч включительно отнесены к медленным, остальные — к М‑10 или местным дорогам по номеру. Класс отрезка берётся в его середине.</p>
+          <h3>Расход топлива</h3>
+          <p>Модель первой лабораторной использует силу тяги <code>F = max(0, 0,012·m·g + 0,5·ρ·CdA·v² + m·g·Δh/Δs)</code>. На отрезке топливо равно <code>F·Δs/(η·E) + 1,1·Δt/3600</code>. Здесь <code>v</code> в м/с, <code>Δt</code> в секундах, <code>g = 9,81 м/с²</code>, <code>ρ = 1,225 кг/м³</code>, <code>CdA = 5,2 м²</code>, <code>η = 0,36</code>, <code>E = 35,8 МДж/л</code>.</p>
+          <p>Дополнительно учитываются холостой расход за 35 с каждой ожидаемой остановки и расход на разгон <code>m·max(0, v₂² − v₁²)/(2·η·E)</code>. Он начисляется при старте, росте скорости и после остановок; отдельная длительность разгона отсутствует. Дробное число остановок выражает среднее по сценарию. На спусках тяговый расход ограничен снизу нулём.</p>
+        </div>
+        <div>
+          <h3>Трафик и поиск</h3>
+          <p>Часы пик — 07:00–10:00 и 16:00–19:00, спокойные часы — 22:00–07:00, остальное — обычный поток. В каждой ячейке указаны скорость в км/ч и ожидаемые остановки на километр. При переходе в другой интервал профиль меняется по времени прохождения отрезка.</p>
+          <div class="table-scroll"><table class="traffic-table"><thead><tr><th scope="col">Участок</th><th scope="col">Спокойно</th><th scope="col">Обычно</th><th scope="col">Пик</th></tr></thead><tbody id="traffic-rows"></tbody></table></div>
+          <p>Система проверяет доступные маршруты для каждого момента в окне с шагом 15 минут от его начала и отдельно проверяет правую границу. Варианты с опозданием исключаются. Полный перебор даёт точный минимум среди рассчитанных вариантов. Для денежного критерия <code>C = p·L + P</code>, где <code>p</code> — цена дизеля, <code>L</code> — литры, <code>P</code> — плата за дорогу. При равенстве целевой величины выбираются меньшие затраты для целей «Топливо» и «Прибытие» и меньший расход для цели «Деньги». Затем сравниваются оставшийся показатель и время выезда.</p>
+          <p>Скорости, остановки и цена дизеля 75 ₽/л — параметры учебного сценария. Трафик задан по типу дороги с более сильным снижением скорости на городских участках. Высота SRTM описывает рельеф местности. Прямые затраты учитывают дизель и плату за проезд по М‑11. Маршруты рассчитаны по автомобильному профилю OSRM без проверки местных ограничений для конкретного грузовика.</p>
+        </div>
+      </div>
+      <h3>Дорожные события</h3>
+      <p>Места и исходы заданы для учебного эксперимента. В случайном наборе количество событий от 1 до 3 выбирается равновероятно. Тип и исход каждого события также выбираются равновероятно, с возможностью повторов. Весь набор действует для каждого маршрута и времени выезда.</p>
+      <p>События сопоставляются с точками сохранённых маршрутов. Остановки на одном участке суммируются, а разгон учитывается после последней из них. При нескольких знаках действует самый низкий предел скорости. Любой запрет проезда для этого ТС исключает маршрут из выбора.</p>
+      <p>Итог сравнивается с поездкой по той же дороге и с тем же выездом. Ожидание сдвигает дальнейшее движение и может перевести его в другой режим трафика.</p>
+      <h3>Воспроизводимые эксперименты</h3>
+      <p>Каждый эксперимент открывает направление Торжок → Бологое с дизелем по 75 ₽/л и ставками 220 / 990 ₽, если указано обычное условие проезда.</p>
+      <div class="field-note scenarios" id="scenarios"></div>
+      <div class="method-grid results-explanation">
+        <div>
+          <h3>Экономия топлива и денег</h3>
+          <p>В окне 06:00–10:00 смешанный маршрут экономит около 0,20 л относительно лучшего выезда по М‑10. При цене 75 ₽/л это около 15 ₽, поэтому плата 220 ₽ делает смешанный вариант дороже. Разница в расходе составляет меньше 1 %. Такой результат чувствителен к оценкам скорости и остановок.</p>
+          <p>На М‑10 выезд в 07:00 даёт 3 ч 20 мин и 30,67 л. При выезде в 10:00 поездка сокращается примерно на 39 минут, а расход растёт до 31,41 л. Модель учитывает оба эффекта более свободного движения: сопротивление воздуха возрастает с увеличением скорости, а остановки и разгоны после них становятся реже.</p>
+        </div>
+        <div>
+          <h3>Цена срока доставки</h3>
+          <p>При выезде с 07:00 до 08:30 и сроке 10:15 минимальные допустимые затраты даёт смешанный вариант. Если срок сдвинуть на 10:00, в модели успевает только М‑11. При условной плате 10 000 ₽ та же поездка стоит около 12 418 ₽. Если ограничение по прибытию снять, снова выгоднее М‑10.</p>
+        </div>
+      </div>
+      <h3>Источники</h3>
+      <ul class="sources">
+        <li>Масса, сопротивление качению, аэродинамика, КПД и холостой расход — <a href="LAB_HANDOFF.md">материалы первой лабораторной</a>.</li>
+        <li>Геометрия и скоростные аннотации — <a href="https://www.openstreetmap.org/copyright">© участники OpenStreetMap</a>, <a href="https://project-osrm.org/docs/">OSRM Route API</a>. Запросы доступны для <a id="source-m10">М‑10</a>, <a id="source-mixed">смешанного маршрута</a> и <a id="source-m11">М‑11</a>.</li>
+        <li>Источник высот — <a href="https://www.opentopodata.org/datasets/srtm/">Open Topo Data, SRTM</a>.</li>
+        <li>Схема и платные участки — <a href="https://avtodor-tr.ru/business/road/m-11/">Автодор, М‑11 «Нева»</a>. Начальные ставки 220 и 990 ₽ для III категории взяты из <a href="https://avtodor-tr.ru/upload/iblock/402/k44r7q8jiukdw84ropm7pgd9khjh5o4h.pdf">таблицы для понедельника–четверга от 22 февраля 2026 г.</a> Категория III принята для учебного двухосного ТС высотой от 2,6 м.</li>
+        <li>Верхние границы скорости для грузового ТС массой свыше 3,5 т использованы как ориентир для сценария. <a href="https://www.consultant.ru/document/cons_doc_LAW_2709/803907f6876a655f77995888208488d4bfccf247/">ПДД РФ, раздел 10</a>.</li>
+      </ul>
+    </details>
+  </main>
+</body>
+</html>
